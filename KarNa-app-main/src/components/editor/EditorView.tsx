@@ -1,311 +1,601 @@
-import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { useEditor, EditorContent } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import Placeholder from '@tiptap/extension-placeholder';
-import Color from '@tiptap/extension-color';
-import { TextStyle } from '@tiptap/extension-text-style';
-import { useAppStore } from '@/store/appStore';
-import type { EditorPaper } from '@/store/appStore';
-import { Button } from '@/components/ui/button';
+import { useEffect, useState } from 'react'
+import { useEditor, EditorContent, ReactNodeViewRenderer } from '@tiptap/react'
+import StarterKit from '@tiptap/starter-kit'
+import Placeholder from '@tiptap/extension-placeholder'
+import Color from '@tiptap/extension-color'
+import { TextStyle } from '@tiptap/extension-text-style'
+import Image from '@tiptap/extension-image'
+import Link from '@tiptap/extension-link'
+import Underline from '@tiptap/extension-underline'
+import ResizableImage from './ResizableImage'
+import TextAlign from '@tiptap/extension-text-align'
+import FontFamily from '@tiptap/extension-font-family'
+import { Save } from 'lucide-react'
+import { useAppStore } from '@/store/appStore'
+import type { EditorPaper } from '@/store/appStore'
+import { Button } from '@/components/ui/button'
+import { Undo2, Redo2 } from 'lucide-react'
 import {
-  Bold,
-  Italic,
-  Heading1,
-  Heading2,
-  List,
-  ListOrdered,
   Trash2,
   ChevronLeft,
   Palette,
   Moon,
   Sun,
   Monitor,
-} from 'lucide-react';
+  Image as ImageIcon,
+} from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { cn } from '@/lib/utils';
+} from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/utils'
 
-const PASTEL_COLORS = [
-  { name: 'Rose', value: '#E8B4B8' },
-  { name: 'Sky', value: '#B8D4E8' },
-  { name: 'Mint', value: '#B8E8D4' },
-  { name: 'Sand', value: '#E8D4B8' },
-  { name: 'Lavender', value: '#D4B8E8' },
-];
+const PAPER_THEMES: { id: EditorPaper; label: string }[] = [
+  { id: 'white', label: 'White' },
+  { id: 'sepia', label: 'Sepia' },
+  { id: 'cool-grey', label: 'Cool Grey' },
+  { id: 'oled', label: 'OLED' },
+]
 
-const PAPER_THEMES: { id: EditorPaper; label: string; icon: typeof Sun }[] = [
-  { id: 'white', label: 'White', icon: Sun },
-  { id: 'sepia', label: 'Sepia', icon: Palette },
-  { id: 'cool-grey', label: 'Cool Grey', icon: Monitor },
-  { id: 'oled', label: 'OLED', icon: Moon },
-];
 
-const SLASH_COMMANDS = [
-  { label: 'Heading 1', icon: Heading1, command: 'heading', level: 1 },
-  { label: 'Heading 2', icon: Heading2, command: 'heading', level: 2 },
-  { label: 'Bullet List', icon: List, command: 'bulletList' },
-  { label: 'Numbered List', icon: ListOrdered, command: 'orderedList' },
-];
+const FONTS = [
+  'Calibri',
+  'Times New Roman',
+  'Arial',
+  'Georgia',
+  'Helvetica',
+  'Verdana',
+  'Garamond',
+  'Roboto',
+  'Lato',
+  'Consolas',
+]
 
+const toolBtn =
+  "px-3 py-1.5 rounded-lg text-sm font-medium transition-all duration-200 hover:scale-105"
 export function EditorView() {
-  const { 
-    currentDocument, 
-    updateDocument, 
-    deleteDocument, 
+  const {
+    currentDocument,
+    updateDocument,
+    deleteDocument,
     setCurrentView,
     setCurrentDocument,
     editorPaper,
-    setEditorPaper
-  } = useAppStore();
-  
-  const [showSlashMenu, setShowSlashMenu] = useState(false);
-  const [slashQuery, setSlashQuery] = useState('');
-  const [selectedCommandIndex, setSelectedCommandIndex] = useState(0);
-  const slashMenuRef = useRef<HTMLDivElement>(null);
+    setEditorPaper,
+  } = useAppStore()
 
-  const editor = useEditor({
-    extensions: [
-      StarterKit,
-      TextStyle,
-      Color,
-      Placeholder.configure({
-        placeholder: 'Start writing... Type / for commands',
-      }),
-    ],
-    content: currentDocument?.content || '',
-    onUpdate: ({ editor }) => {
-      if (currentDocument) {
+  const [contextMenu, setContextMenu] = useState<{
+    x: number
+    y: number
+  } | null>(null)
+
+  const [showLinkModal, setShowLinkModal] = useState(false)
+  const [linkUrl, setLinkUrl] = useState('')
+  const [isEditorReady, setIsEditorReady] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
+  const [saveSuccess, setSaveSuccess] = useState(false)
+
+
+  const editor = useEditor(
+    {
+      extensions: [
+        StarterKit,
+        TextStyle,
+        FontFamily,
+        Color,
+        Underline,
+
+        // TEXT STYLE (extended for font size & line height)
+        TextStyle.extend({
+          addAttributes() {
+            return {
+              fontSize: {
+                default: null,
+                parseHTML: element => element.style.fontSize,
+                renderHTML: attributes => {
+                  if (!attributes.fontSize) return {}
+                  return { style: `font-size: ${attributes.fontSize}` }
+                },
+              },
+              lineHeight: {
+                default: null,
+                parseHTML: element => element.style.lineHeight,
+                renderHTML: attributes => {
+                  if (!attributes.lineHeight) return {}
+                  return { style: `line-height: ${attributes.lineHeight}` }
+                },
+              },
+            }
+          },
+        }),
+
+        Color,
+        Underline,
+
+        // FONT FAMILY
+        FontFamily.configure({
+          types: ['textStyle'],
+        }),
+
+        // TEXT ALIGN
+        TextAlign.configure({
+          types: ['heading', 'paragraph'],
+        }),
+
+        Placeholder.configure({
+          placeholder: 'Start writing...',
+        }),
+
+        Image.extend({
+          inline: false,
+          group: 'block',
+          draggable: false,
+          selectable: true,
+
+          addAttributes() {
+            return {
+              ...this.parent?.(),
+
+              width: {
+                default: 400,
+                parseHTML: el => el.style.width?.replace('px', ''),
+                renderHTML: attrs =>
+                  attrs.width ? { style: `width:${attrs.width}px;` } : {},
+              },
+
+              height: {
+                default: null,
+                parseHTML: el => el.style.height?.replace('px', ''),
+                renderHTML: attrs =>
+                  attrs.height ? { style: `height:${attrs.height}px;` } : {},
+              },
+
+              left: {
+                default: 50,
+                parseHTML: el => el.style.left?.replace('px', ''),
+                renderHTML: attrs =>
+                  attrs.left != null
+                    ? { style: `left:${attrs.left}px; position:absolute;` }
+                    : {},
+              },
+
+              top: {
+                default: 50,
+                parseHTML: el => el.style.top?.replace('px', ''),
+                renderHTML: attrs =>
+                  attrs.top != null
+                    ? { style: `top:${attrs.top}px; position:absolute;` }
+                    : {},
+              },
+            }
+          },
+        }).extend({
+          addNodeView() {
+            return ReactNodeViewRenderer(ResizableImage)
+          },
+        }),
+
+        // LINK (UNCHANGED)
+        Link.configure({
+          openOnClick: true,
+          autolink: true,
+          linkOnPaste: true,
+        }),
+      ],
+
+      content: currentDocument?.content || '',
+
+      onCreate: () => {
+        setIsEditorReady(true)
+      },
+
+      onUpdate: ({ editor }) => {
+        if (!currentDocument || !isEditorReady) return
+
         updateDocument(currentDocument.id, {
           content: editor.getHTML(),
-          title: editor.getText().split('\n')[0].slice(0, 50) || 'Untitled',
-        });
-      }
+          title:
+            editor.getText().split('\n')[0].slice(0, 50) || 'Untitled',
+        })
+      },
     },
-  }, [currentDocument?.id]);
+    [currentDocument?.id]
+  )
+  // INSERT IMAGE
+  const handleInsertImage = () => {
+    if (!editor) return
 
-  const filteredCommands = useMemo(() => 
-    SLASH_COMMANDS.filter((cmd) =>
-      cmd.label.toLowerCase().includes(slashQuery.toLowerCase())
-    ), [slashQuery]
-  );
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/*'
 
-  const executeCommand = useCallback((command: typeof SLASH_COMMANDS[0]) => {
-    if (!editor) return;
-    
-    const { selection } = editor.state;
-    const { $from } = selection;
-    const from = $from.pos - slashQuery.length - 1;
-    editor.chain().focus().deleteRange({ from, to: $from.pos }).run();
-    
-    if (command.command === 'heading') {
-      editor.chain().focus().toggleHeading({ level: command.level as 1 | 2 }).run();
-    } else if (command.command === 'bulletList') {
-      editor.chain().focus().toggleBulletList().run();
-    } else if (command.command === 'orderedList') {
-      editor.chain().focus().toggleOrderedList().run();
+    input.onchange = (e: any) => {
+      const file = e.target.files?.[0]
+      if (!file) return
+
+      const reader = new FileReader()
+      reader.onload = () => {
+        editor.chain().focus().setImage({ src: reader.result as string }).run()
+      }
+      reader.readAsDataURL(file)
     }
-    
-    setShowSlashMenu(false);
-  }, [editor, slashQuery]);
+
+    input.click()
+  }
+
+  // RIGHT CLICK MENU
+  useEffect(() => {
+    if (!editor) return
+
+    const handleContextMenu = (event: MouseEvent) => {
+      const { from, to } = editor.state.selection
+      if (from === to) return
+
+      event.preventDefault()
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+      })
+    }
+
+    const dom = editor.view.dom
+    dom.addEventListener('contextmenu', handleContextMenu)
+
+    return () => {
+      dom.removeEventListener('contextmenu', handleContextMenu)
+    }
+  }, [editor])
+
+  const isLinkActive = editor?.isActive('link')
+
+  const applyLink = () => {
+    if (!editor || !linkUrl) return
+
+    editor.chain().focus().setLink({ href: linkUrl }).run()
+
+    setLinkUrl('')
+    setShowLinkModal(false)
+  }
+
+  const removeLink = () => {
+    if (!editor) return
+    editor.chain().focus().unsetLink().run()
+    setContextMenu(null)
+  }
 
   useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (!showSlashMenu) return;
-      if (event.key === 'Escape') setShowSlashMenu(false);
-      else if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        setSelectedCommandIndex((prev) => Math.min(prev + 1, filteredCommands.length - 1));
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        setSelectedCommandIndex((prev) => Math.max(prev - 1, 0));
-      } else if (event.key === 'Enter') {
-        event.preventDefault();
-        if (filteredCommands[selectedCommandIndex]) executeCommand(filteredCommands[selectedCommandIndex]);
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [showSlashMenu, selectedCommandIndex, filteredCommands, executeCommand]);
+    const handleClick = () => setContextMenu(null)
+    window.addEventListener('click', handleClick)
+    return () => window.removeEventListener('click', handleClick)
+  }, [])
 
-  useEffect(() => {
-    if (!editor) return;
-    const handleTextInput = () => {
-      const { selection } = editor.state;
-      const { $from } = selection;
-      const textBefore = $from.parent.textContent.slice(0, $from.parentOffset);
-      const slashMatch = textBefore.match(/\/(\w*)$/);
-      if (slashMatch) {
-        setShowSlashMenu(true);
-        setSlashQuery(slashMatch[1]);
-        setSelectedCommandIndex(0);
-      } else {
-        setShowSlashMenu(false);
-      }
-    };
-    editor.on('update', handleTextInput);
-    return () => { editor.off('update', handleTextInput); };
-  }, [editor]);
+  const handleManualSave = async () => {
+    if (!currentDocument) return
+
+    setIsSaving(true)
+    try {
+      updateDocument(currentDocument.id, {
+        content: editor?.getHTML() || '',
+        title: editor?.getText().split('\n')[0].slice(0, 50) || 'Untitled',
+      })
+      setSaveSuccess(true)
+      setTimeout(() => setSaveSuccess(false), 2000)
+    } finally {
+      setIsSaving(false)
+    }
+  }
 
   const getPaperClass = () => {
     switch (editorPaper) {
-      case 'sepia': return 'bg-[#f4ecd8] text-[#433422]';
-      case 'cool-grey': return 'bg-[#2c2e33] text-[#dcdcdc]';
-      case 'oled': return 'bg-black text-white';
-      default: return 'bg-white text-black';
+      case 'sepia':
+        return 'bg-[#f4ecd8] text-[#433422]'
+      case 'cool-grey':
+        return 'bg-[#1e1f23] text-[#d6d6d6]'
+      case 'oled':
+        return 'bg-black text-gray-200'
+      default:
+        return 'bg-white text-black'
     }
-  };
-
-  if (!currentDocument) {
-    return (
-      <div className="h-full flex items-center justify-center bg-background">
-        <div className="text-center">
-          <p className="text-muted-foreground mb-4 font-medium">Choose a canvas to start your deep work.</p>
-          <Button variant="outline" onClick={() => setCurrentView('library')}>Go to Library</Button>
-        </div>
-      </div>
-    );
   }
 
-  // Determine current text color for the preview circle
-  const currentColor = editor?.getAttributes('textStyle').color || 'currentColor';
+  if (!currentDocument) return null
 
   return (
-    <div className="h-full flex flex-col transition-colors duration-500">
-      <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-card shadow-sm">
+    <div className="h-full flex flex-col">
+
+      {/* HEADER */}
+      <div className="flex items-center justify-between px-6 py-4 border-b bg-card">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="sm" onClick={() => { setCurrentDocument(null); setCurrentView('library'); }}>
+          <button
+            onClick={handleManualSave}
+            className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm flex items-center gap-2 transition-all"
+          >
+            <Save size={16} />
+
+            {isSaving
+              ? "Saving..."
+              : saveSuccess
+                ? "Saved ✓"
+                : "Save"}
+          </button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setCurrentDocument(null)
+              setCurrentView('library')
+            }}
+          >
             <ChevronLeft className="w-4 h-4 mr-2" />
             Library
           </Button>
-          <div className="h-4 w-px bg-border" />
-          <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground truncate max-w-[200px]">
-            {currentDocument.title}
-          </span>
         </div>
-        
+
         <div className="flex items-center gap-3">
+          <Button variant="outline" size="sm" onClick={handleInsertImage}>
+            <ImageIcon className="w-4 h-4 mr-2" />
+            Insert Image
+          </Button>
+
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-8 text-[10px] uppercase font-bold tracking-wider">
-                <Palette className="w-3 h-3 mr-2" />
+              <Button variant="outline" size="sm">
                 Paper: {editorPaper}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-40">
+            <DropdownMenuContent align="end">
               {PAPER_THEMES.map((theme) => (
-                <DropdownMenuItem key={theme.id} onClick={() => setEditorPaper(theme.id)} className="text-xs">
-                  <theme.icon className="w-3 h-3 mr-2" />
+                <DropdownMenuItem
+                  key={theme.id}
+                  onClick={() => setEditorPaper(theme.id)}
+                >
                   {theme.label}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-          
-          <Button 
-            variant="ghost" 
-            size="icon" 
-            title="Delete Document" 
-            aria-label="Delete Document"
-            className="h-8 w-8 text-muted-foreground hover:text-destructive transition-colors"
-            onClick={() => { deleteDocument(currentDocument.id); setCurrentDocument(null); setCurrentView('library'); }}
+
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => {
+              deleteDocument(currentDocument.id)
+              setCurrentDocument(null)
+              setCurrentView('library')
+            }}
           >
             <Trash2 className="w-4 h-4" />
           </Button>
         </div>
       </div>
-      
-      <div className={cn("flex-1 overflow-auto transition-all duration-700", getPaperClass())}>
-        <div className="max-w-3xl mx-auto min-h-full py-20 px-10 md:px-0 relative">
-          <EditorContent editor={editor} className="prose prose-sm md:prose-base dark:prose-invert max-w-none focus:outline-none" />
-          
-          {showSlashMenu && filteredCommands.length > 0 && (
-            <div 
-              ref={slashMenuRef} 
-              className="absolute z-50 mt-2 w-56 bg-card border border-border rounded-lg shadow-xl overflow-hidden py-1"
-            >
-              {filteredCommands.map((command, index) => (
-                <button 
-                  key={command.label} 
-                  onClick={() => executeCommand(command)}
-                  className={cn("w-full flex items-center gap-3 px-4 py-2.5 text-left text-xs transition-colors",
-                    index === selectedCommandIndex ? 'bg-primary text-primary-foreground' : 'hover:bg-accent')}
-                >
-                  <command.icon className="w-3 h-3" />
-                  {command.label}
-                </button>
-              ))}
-            </div>
-          )}
+
+      {/* PREMIUM TOOLBAR */}
+      <div
+        className={cn(
+          "sticky top-0 z-40 border-b shadow-sm",
+          editorPaper === "white" && "bg-white border-gray-200 text-gray-800",
+          editorPaper === "sepia" && "bg-[#f4ecd8] border-[#e5dcc7] text-[#433422]",
+          editorPaper === "cool-grey" && "bg-[#2a2b30] border-[#3a3b40] text-gray-200",
+          editorPaper === "oled" && "bg-black border-gray-800 text-gray-200"
+        )}
+      >
+        <div className="max-w-5xl mx-auto px-6 py-3 flex items-center justify-between text-sm">
+
+          {/* FONT FAMILY */}
+          <select
+            onChange={(e) =>
+              editor?.chain().focus().setFontFamily(e.target.value).run()
+            }
+            className="px-3 py-1.5 rounded-lg border bg-transparent"
+          >
+            {FONTS.map((font) => (
+              <option key={font} value={font}>
+                {font}
+              </option>
+            ))}
+          </select>
+
+          {/* FONT SIZE */}
+          <select
+            onChange={(e) =>
+              editor
+                ?.chain()
+                .focus()
+                .setMark("textStyle", { fontSize: `${e.target.value}px` })
+                .run()
+            }
+            className="px-3 py-1.5 rounded-lg border bg-transparent"
+          >
+            {[12, 14, 16, 18, 20, 24, 28, 32, 36, 40].map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </select>
+
+          {/* BOLD */}
+          <button
+            onClick={() => editor?.chain().focus().toggleBold().run()}
+            className={cn(
+              toolBtn,
+              editor?.isActive('bold') && 'bg-blue-600 text-white'
+            )}
+          >
+            B
+          </button>
+
+          {/* ITALIC */}
+          <button
+            onClick={() => editor?.chain().focus().toggleItalic().run()}
+            className={cn(
+              toolBtn,
+              editor?.isActive('italic') && 'bg-blue-600 text-white'
+            )}
+          >
+            I
+          </button>
+
+          {/* UNDERLINE */}
+          <button
+            onClick={() => editor?.chain().focus().toggleUnderline().run()}
+            className={cn(
+              toolBtn,
+              editor?.isActive('underline') && 'bg-blue-600 text-white'
+            )}
+          >
+            U
+          </button>
+
+          {/* ALIGN LEFT */}
+          <button
+            onClick={() => editor?.chain().focus().setTextAlign("left").run()}
+            className={cn(
+              toolBtn,
+              editor?.isActive("bold") && "bg-blue-600 text-white"
+            )}
+          >
+            Left
+          </button>
+
+
+          {/* ALIGN CENTER */}
+          <button
+            onClick={() => editor?.chain().focus().setTextAlign("center").run()}
+            className="px-3 py-1.5 rounded-lg transition"
+          >
+            Center
+          </button>
+
+          {/* ALIGN RIGHT */}
+          <button
+            onClick={() => editor?.chain().focus().setTextAlign("right").run()}
+            className="px-3 py-1.5 rounded-lg transition"
+          >
+            Right
+          </button>
+
         </div>
       </div>
-      
-      {editor && editor.isFocused && !editor.state.selection.empty && (
-        <div className="fixed bottom-12 left-1/2 -translate-x-1/2 bg-card border border-border shadow-2xl rounded-full px-2 py-1 flex items-center gap-1 z-50 animate-in fade-in zoom-in duration-200">
-          <Button 
-            variant="ghost" 
-            size="icon" 
-            title="Bold" 
-            aria-label="Bold"
-            className={cn("h-8 w-8 rounded-full", editor.isActive('bold') && 'bg-accent')}
-            onClick={() => editor.chain().focus().toggleBold().run()}
+
+      <div className="flex items-center gap-2">
+        {/* UNDO */}
+        <button
+          onClick={() => editor?.chain().focus().undo().run()}
+          disabled={!editor?.can().undo()}
+          className={cn(
+            toolBtn,
+            "flex items-center gap-1",
+            !editor?.can().undo() && "opacity-40 cursor-not-allowed"
+          )}
+        >
+          <Undo2 size={16} />
+        </button>
+
+        {/* REDO */}
+        <button
+          onClick={() => editor?.chain().focus().redo().run()}
+          disabled={!editor?.can().redo()}
+          className={cn(
+            toolBtn,
+            "flex items-center gap-1",
+            !editor?.can().redo() && "opacity-40 cursor-not-allowed"
+          )}
+        >
+          <Redo2 size={16} />
+        </button>
+      </div>
+      {/* FORMAT TOOLBAR */}
+
+
+      {/* EDITOR */}
+      <div className={cn('flex-1 overflow-auto', getPaperClass())}>
+        <div className="max-w-3xl mx-auto py-16 px-6">
+          <div
+            onClick={() => editor?.chain().focus().run()}
+            className={cn(
+              "relative rounded-xl shadow-xl p-8 min-h-[600px] cursor-text focus-within:ring-2 focus-within:ring-blue-500",
+              editorPaper === "white" && "bg-white border border-gray-200",
+              editorPaper === "sepia" && "bg-[#f4ecd8] border border-[#e5dcc7]",
+              editorPaper === "cool-grey" && "bg-[#2a2b30] border border-[#3a3b40]",
+              editorPaper === "oled" && "bg-black border border-gray-800"
+            )}
           >
-            <Bold className="w-3 h-3" />
-          </Button>
-          <Button 
-            variant="ghost" 
-            size="icon" 
-            title="Italic" 
-            aria-label="Italic"
-            className={cn("h-8 w-8 rounded-full", editor.isActive('italic') && 'bg-accent')}
-            onClick={() => editor.chain().focus().toggleItalic().run()}
-          >
-            <Italic className="w-3 h-3" />
-          </Button>
-          <div className="w-px h-3 bg-border mx-1" />
-          <Button 
-            variant="ghost" 
-            size="icon" 
-            title="Heading 1" 
-            aria-label="Heading 1"
-            className={cn("h-8 w-8 rounded-full", editor.isActive('heading', { level: 1 }) && 'bg-accent')}
-            onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
-          >
-            <Heading1 className="w-3 h-3" />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button 
-                variant="ghost" 
-                size="icon" 
-                title="Text Color" 
-                aria-label="Text Color"
-                className="h-8 w-8 rounded-full"
+            <EditorContent
+              editor={editor}
+              className="min-h-[500px] focus:outline-none max-w-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* RIGHT CLICK MENU */}
+      {contextMenu && (
+        <div
+          style={{
+            position: 'fixed',
+            top: contextMenu.y,
+            left: contextMenu.x,
+            zIndex: 9999,
+          }}
+          className="bg-white text-gray-800 border border-gray-200 rounded-lg shadow-xl py-2 w-44"
+        >
+          {!isLinkActive && (
+            <button
+              onClick={() => {
+                setShowLinkModal(true)
+                setContextMenu(null)
+              }}
+              className="w-full text-left px-4 py-2 text-sm hover:bg-gray-100"
+            >
+              🔗 Create Link
+            </button>
+          )}
+
+          {isLinkActive && (
+            <button
+              onClick={removeLink}
+              className="w-full text-left px-4 py-2 text-sm hover:bg-gray-100 text-red-600"
+            >
+              ❌ Remove Link
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* LINK MODAL */}
+      {showLinkModal && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-[10000]">
+          <div className="bg-white rounded-xl shadow-2xl w-[400px] p-6">
+            <h2 className="text-lg font-semibold mb-4">Add Link</h2>
+
+            <input
+              type="text"
+              placeholder="https://example.com"
+              value={linkUrl}
+              onChange={(e) => setLinkUrl(e.target.value)}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+
+            <div className="flex justify-end gap-3 mt-5">
+              <button
+                onClick={() => setShowLinkModal(false)}
+                className="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-sm"
               >
-                <div 
-                  className="w-3 h-3 rounded-full border border-border" 
-                  style={{ backgroundColor: currentColor }} 
-                />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="center" className="flex gap-2 p-2 bg-card rounded-xl">
-              {PASTEL_COLORS.map((color) => (
-                <button 
-                  key={color.value} 
-                  title={color.name}
-                  aria-label={`Set color to ${color.name}`}
-                  className="w-5 h-5 rounded-full hover:scale-125 transition-transform shadow-sm"
-                  style={{ backgroundColor: color.value }} 
-                  onClick={() => editor.chain().focus().setColor(color.value).run()} 
-                />
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                Cancel
+              </button>
+
+              <button
+                onClick={applyLink}
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
-  );
+  )
 }

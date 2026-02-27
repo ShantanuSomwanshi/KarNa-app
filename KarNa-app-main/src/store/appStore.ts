@@ -89,7 +89,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   themeMode: 'dark',
   toggleTheme: () => set((state) => ({ themeMode: state.themeMode === 'light' ? 'dark' : 'light' })),
   setThemeMode: (mode) => set({ themeMode: mode }),
-  editorPaper: 'oled',
+  editorPaper: 'white',
   setEditorPaper: (paper) => set({ editorPaper: paper }),
 
   currentDocument: null,
